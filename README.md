@@ -39,6 +39,7 @@ Scaffolding will generate an empty solution file with 2 methods - `part1` and `p
 --- Day X: Problem Title ---
 """
 
+
 def part1(text: str) -> int | None:
     return None
 

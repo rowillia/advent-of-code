@@ -18,7 +18,7 @@ jobs:
       ADVENT_RUN_ALL_TESTS: "True"
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 1
 
@@ -27,7 +27,7 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: "**/uv.lock"
-          python-version: "3.14"
+          python-version: "3.15"
 
       - name: Install Dependencies
         run: uv sync
