@@ -8,7 +8,8 @@ from zoneinfo import ZoneInfo
 import click
 import requests
 import yaml
-from anthropic import Anthropic, APIError
+from anthropic import Anthropic, AnthropicError
+from anthropic.lib.credentials import CredentialsFile
 from bs4 import BeautifulSoup, Tag
 from bs4.element import NavigableString
 
@@ -147,38 +148,66 @@ def infer_return_type(answer: object) -> str:
     return "str"
 
 
+def get_anthropic_clients() -> list[tuple[str, Anthropic]]:
+    """Anthropic clients to try, in order of preference.
+
+    A sign-in from `ant auth login` (the active profile under
+    ~/.config/anthropic) comes first, then the ANTHROPIC_API_KEY environment
+    variable. The SDK on its own would prefer the environment variable.
+    """
+    clients: list[tuple[str, Anthropic]] = []
+    try:
+        login = CredentialsFile()
+        if login.config_path.is_file():
+            clients.append(
+                (
+                    f"`ant auth login` profile '{login.profile}'",
+                    Anthropic(profile=login.profile),
+                )
+            )
+    except AnthropicError as e:
+        print(f"Warning: ignoring unusable `ant auth login` profile: {e}")
+
+    api_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
+    if api_key:
+        clients.append(("ANTHROPIC_API_KEY", Anthropic(api_key=api_key)))
+    return clients
+
+
 def get_test_yaml_from_problem(problem_text: str) -> str | None:
     """Ask Claude to extract the example input and answers from the problem.
 
-    Returns None when no API key is set or the extraction fails for any reason,
-    so that scaffolding never breaks because of this optional step.
+    Returns None when no credentials are available or the extraction fails for
+    any reason, so that scaffolding never breaks because of this optional step.
     """
-    anthropic_api_key = os.getenv("ANTHROPIC_API_KEY", "")
-    if not anthropic_api_key:
-        return None
-    anthropic_client = Anthropic(api_key=anthropic_api_key)
-    try:
-        response = anthropic_client.messages.create(
-            # Thinking tokens count toward max_tokens, so leave plenty of room.
-            max_tokens=8192,
-            messages=[
-                {
-                    "role": "user",
-                    "content": (
-                        f"<advent_of_code_problem>\n{problem_text}\n"
-                        f"</advent_of_code_problem>\n{PARSE_QUESTION_PROMPT}"
-                    ),
-                },
-            ],
-            model=EXAMPLE_MODEL,
-            output_config={
-                "effort": "low",
-                "format": {"type": "json_schema", "schema": EXAMPLE_SCHEMA},
+    for source, anthropic_client in get_anthropic_clients():
+        try:
+            return _extract_example_yaml(anthropic_client, problem_text)
+        except AnthropicError as e:
+            print(f"Warning: Anthropic API call using {source} failed: {e}")
+    return None
+
+
+def _extract_example_yaml(anthropic_client: Anthropic, problem_text: str) -> str | None:
+    """Make the extraction request. Raises AnthropicError if the call fails."""
+    response = anthropic_client.messages.create(
+        # Thinking tokens count toward max_tokens, so leave plenty of room.
+        max_tokens=8192,
+        messages=[
+            {
+                "role": "user",
+                "content": (
+                    f"<advent_of_code_problem>\n{problem_text}\n"
+                    f"</advent_of_code_problem>\n{PARSE_QUESTION_PROMPT}"
+                ),
             },
-        )
-    except APIError as e:
-        print(f"Warning: Anthropic API call failed, skipping example parsing: {e}")
-        return None
+        ],
+        model=EXAMPLE_MODEL,
+        output_config={
+            "effort": "low",
+            "format": {"type": "json_schema", "schema": EXAMPLE_SCHEMA},
+        },
+    )
 
     if response.stop_reason != "end_turn":
         print(

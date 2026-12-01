@@ -1,8 +1,11 @@
+import json
+from pathlib import Path
 from typing import Any
 
 import click
 import pytest
 import yaml
+from anthropic import AnthropicError
 
 from aoc import run
 from aoc.run import example_to_yaml
@@ -101,3 +104,69 @@ def test_submit_answer_http_error(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     with pytest.raises(click.ClickException, match="HTTP 400"):
         run.submit_answer(2026, 3, 1, 42, "cookie")
+
+
+def _write_login_profile(config_dir: Path, profile: str = "default") -> None:
+    (config_dir / "configs").mkdir(parents=True)
+    (config_dir / "credentials").mkdir(parents=True)
+    (config_dir / "configs" / f"{profile}.json").write_text(
+        json.dumps({"authentication": {"type": "user_oauth"}})
+    )
+    credentials = config_dir / "credentials" / f"{profile}.json"
+    credentials.write_text(json.dumps({"access_token": "oauth-token"}))
+    credentials.chmod(0o600)
+
+
+@pytest.fixture
+def anthropic_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Isolate credential lookup from the real environment and home directory."""
+    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ANTHROPIC_CONFIG_DIR", str(tmp_path))
+    return tmp_path
+
+
+def test_no_credentials_means_no_clients(anthropic_env: Path) -> None:
+    assert run.get_anthropic_clients() == []
+    assert run.get_test_yaml_from_problem("problem") is None
+
+
+def test_api_key_only(anthropic_env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", " key \n")
+    [(source, client)] = run.get_anthropic_clients()
+    assert source == "ANTHROPIC_API_KEY"
+    assert client.api_key == "key"
+
+
+def test_login_profile_preferred_over_api_key(
+    anthropic_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_login_profile(anthropic_env)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "key")
+    (login_source, login), (key_source, key) = run.get_anthropic_clients()
+    assert "ant auth login" in login_source
+    assert login.api_key is None
+    assert login.credentials is not None
+    assert key_source == "ANTHROPIC_API_KEY"
+    assert key.api_key == "key"
+
+
+def test_falls_back_when_first_credential_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    attempts: list[str] = []
+
+    def fake_extract(client: Any, problem_text: str) -> str:
+        attempts.append(client)
+        if client == "login-client":
+            raise AnthropicError("token expired")
+        return "input: x\nanswers:\n- 1\n"
+
+    monkeypatch.setattr(
+        run,
+        "get_anthropic_clients",
+        lambda: [("login", "login-client"), ("key", "key-client")],
+    )
+    monkeypatch.setattr(run, "_extract_example_yaml", fake_extract)
+    assert run.get_test_yaml_from_problem("problem") == "input: x\nanswers:\n- 1\n"
+    assert attempts == ["login-client", "key-client"]
