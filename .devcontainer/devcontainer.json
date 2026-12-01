@@ -34,8 +34,9 @@
     "UV_LINK_MODE": "copy"
   },
   // Runs when a Codespaces prebuild is created or refreshed (and on normal
-  // creation), so prebuilt codespaces start with dependencies installed.
-  "updateContentCommand": "uv sync --frozen && uv pip install -e .",
+  // creation), so prebuilt codespaces start with dependencies and the
+  // pre-commit hook environments already installed.
+  "updateContentCommand": "uv sync --frozen && uv pip install -e . && uv run pre-commit install --install-hooks",
   "postCreateCommand": "echo '\n# Auto-activate venv and source .env\nif [ -f /workspaces/advent-of-code/.env ]; then set -a; source /workspaces/advent-of-code/.env; set +a; fi\nif [ -f /workspaces/advent-of-code/.venv/bin/activate ]; then source /workspaces/advent-of-code/.venv/bin/activate; fi' >> ~/.zshrc",
   "postStartCommand": "uv run pre-commit install",
   "remoteUser": "vscode",
