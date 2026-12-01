@@ -1,8 +1,12 @@
+import json
+import sys
+from pathlib import Path
 from typing import Any
 
 import click
 import pytest
 import yaml
+from anthropic import AnthropicError
 
 from aoc import run
 from aoc.run import example_to_yaml
@@ -101,3 +105,90 @@ def test_submit_answer_http_error(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     with pytest.raises(click.ClickException, match="HTTP 400"):
         run.submit_answer(2026, 3, 1, 42, "cookie")
+
+
+def _write_login_profile(config_dir: Path, *, signed_in: bool = True) -> None:
+    (config_dir / "configs").mkdir(parents=True)
+    (config_dir / "configs" / "default.json").write_text(
+        json.dumps({"authentication": {"type": "user_oauth"}})
+    )
+    if signed_in:
+        (config_dir / "credentials").mkdir(parents=True)
+        credentials = config_dir / "credentials" / "default.json"
+        credentials.write_text(json.dumps({"access_token": "oauth-token"}))
+        credentials.chmod(0o600)
+
+
+@pytest.fixture
+def anthropic_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Isolate credential lookup; returns the `ant` config directory."""
+    for name in (
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_PROFILE",
+        "ANTHROPIC_CONFIG_DIR",
+        "ANTHROPIC_FEDERATION_RULE_ID",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    if sys.platform == "win32":
+        return tmp_path / "Anthropic"
+    return tmp_path / ".config" / "anthropic"
+
+
+def test_no_credentials_is_silent(
+    anthropic_home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run.get_anthropic_client() is None
+    assert run.get_test_yaml_from_problem("problem") is None
+    assert capsys.readouterr().out == ""
+
+
+def test_signed_out_profile_is_silent(
+    anthropic_home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_login_profile(anthropic_home, signed_in=False)
+    assert run.get_anthropic_client() is None
+    assert run.get_test_yaml_from_problem("problem") is None
+    assert capsys.readouterr().out == ""
+
+
+def test_api_key_only(anthropic_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", " key \n")
+    client = run.get_anthropic_client()
+    assert client is not None
+    assert client.api_key == "key"
+
+
+def test_login_profile_used_without_api_key(anthropic_home: Path) -> None:
+    _write_login_profile(anthropic_home)
+    client = run.get_anthropic_client()
+    assert client is not None
+    assert client.api_key is None
+    assert client.credentials is not None
+    assert client.credentials().token == "oauth-token"
+
+
+def test_api_key_preferred_over_login_profile(
+    anthropic_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_login_profile(anthropic_home)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "key")
+    client = run.get_anthropic_client()
+    assert client is not None
+    assert client.api_key == "key"
+    assert client.credentials is None
+
+
+def test_api_failure_warns_and_skips(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def failing_extract(client: Any, problem_text: str) -> str:
+        raise AnthropicError("invalid x-api-key")
+
+    monkeypatch.setattr(run, "get_anthropic_client", lambda: object())
+    monkeypatch.setattr(run, "_extract_example_yaml", failing_extract)
+    assert run.get_test_yaml_from_problem("problem") is None
+    assert "invalid x-api-key" in capsys.readouterr().out
