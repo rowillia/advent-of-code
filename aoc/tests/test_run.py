@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -109,9 +110,11 @@ def test_submit_answer_http_error(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _write_login_profile(config_dir: Path, *, signed_in: bool = True) -> None:
     (config_dir / "configs").mkdir(parents=True)
-    (config_dir / "configs" / "default.json").write_text(
-        json.dumps({"authentication": {"type": "user_oauth"}})
-    )
+    config = config_dir / "configs" / "default.json"
+    config.write_text(json.dumps({"authentication": {"type": "user_oauth"}}))
+    # The SDK rejects profile files that are group/world accessible, so set the
+    # modes explicitly instead of relying on the umask.
+    config.chmod(0o644)
     if signed_in:
         (config_dir / "credentials").mkdir(parents=True)
         credentials = config_dir / "credentials" / "default.json"
@@ -122,14 +125,9 @@ def _write_login_profile(config_dir: Path, *, signed_in: bool = True) -> None:
 @pytest.fixture
 def anthropic_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     """Isolate credential lookup; returns the `ant` config directory."""
-    for name in (
-        "ANTHROPIC_API_KEY",
-        "ANTHROPIC_AUTH_TOKEN",
-        "ANTHROPIC_PROFILE",
-        "ANTHROPIC_CONFIG_DIR",
-        "ANTHROPIC_FEDERATION_RULE_ID",
-    ):
-        monkeypatch.delenv(name, raising=False)
+    for name in list(os.environ):
+        if name.startswith("ANTHROPIC_"):
+            monkeypatch.delenv(name)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("APPDATA", str(tmp_path))
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
