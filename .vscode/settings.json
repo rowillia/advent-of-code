@@ -17,7 +17,7 @@
         "editor.formatOnSave": true,
         "editor.tabSize": 4
     },
-    "workbench.colorTheme": "Default Dark+",
+    "workbench.colorTheme": "Dark+",
     "editor.formatOnSave": true,
     "editor.formatOnPaste": true,
     "editor.formatOnType": true,
