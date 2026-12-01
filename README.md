@@ -9,7 +9,7 @@ This works best inside of a VSCode Codespace or locally with a DevContainer.
 
     <img width="509" alt="Screenshot 2023-11-28 at 5 35 34 PM" src="https://github.com/rowillia/advent2022/assets/808798/40d6f22e-9b55-405c-a56e-8b47b02ac7d2">
 
-1. (Optional) Sign in with `ant auth login` (the [Anthropic CLI](https://platform.claude.com/docs/en/api/sdks/cli)), or set the environment variable `ANTHROPIC_API_KEY` to your Anthropic API key, you can find one at https://console.anthropic.com .  If both are set up, the `ant auth login` sign-in is tried first.  This will be used to automatically parse the problem's test data (NOT to answer the question).
+1. (Optional) Set the environment variable `ANTHROPIC_API_KEY` to your Anthropic API key, you can find one at https://console.anthropic.com , or sign in with `ant auth login` (the [Anthropic CLI](https://platform.claude.com/docs/en/api/sdks/cli), installed in the dev container; use `ant auth login --no-browser` in a Codespace).  If both are set up, the environment variable is used.  This will be used to automatically parse the problem's test data (NOT to answer the question).
 
 These can be configured as [Codespace Secrets](https://docs.github.com/en/codespaces/managing-your-codespaces/managing-your-account-specific-secrets-for-github-codespaces) or stored in a local `.env` file (see `.env.example` for an example).
 

@@ -9,7 +9,6 @@ import click
 import requests
 import yaml
 from anthropic import Anthropic, AnthropicError
-from anthropic.lib.credentials import CredentialsFile
 from bs4 import BeautifulSoup, Tag
 from bs4.element import NavigableString
 
@@ -148,30 +147,26 @@ def infer_return_type(answer: object) -> str:
     return "str"
 
 
-def get_anthropic_clients() -> list[tuple[str, Anthropic]]:
-    """Anthropic clients to try, in order of preference.
+def get_anthropic_client() -> Anthropic | None:
+    """An Anthropic client, or None if no credentials are available.
 
-    A sign-in from `ant auth login` (the active profile under
-    ~/.config/anthropic) comes first, then the ANTHROPIC_API_KEY environment
-    variable. The SDK on its own would prefer the environment variable.
+    Uses the SDK's own precedence: the ANTHROPIC_API_KEY environment variable
+    first, otherwise a sign-in from `ant auth login`. Having neither is normal
+    and is not reported.
     """
-    clients: list[tuple[str, Anthropic]] = []
-    try:
-        login = CredentialsFile()
-        if login.config_path.is_file():
-            clients.append(
-                (
-                    f"`ant auth login` profile '{login.profile}'",
-                    Anthropic(profile=login.profile),
-                )
-            )
-    except AnthropicError as e:
-        print(f"Warning: ignoring unusable `ant auth login` profile: {e}")
-
     api_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
     if api_key:
-        clients.append(("ANTHROPIC_API_KEY", Anthropic(api_key=api_key)))
-    return clients
+        return Anthropic(api_key=api_key)
+    try:
+        client = Anthropic()
+        if client.credentials is not None:
+            # Asking for a token fails unless the user is actually signed in.
+            client.credentials()
+    except AnthropicError:
+        return None
+    if client.auth_token is None and client.credentials is None:
+        return None
+    return client
 
 
 def get_test_yaml_from_problem(problem_text: str) -> str | None:
@@ -180,12 +175,14 @@ def get_test_yaml_from_problem(problem_text: str) -> str | None:
     Returns None when no credentials are available or the extraction fails for
     any reason, so that scaffolding never breaks because of this optional step.
     """
-    for source, anthropic_client in get_anthropic_clients():
-        try:
-            return _extract_example_yaml(anthropic_client, problem_text)
-        except AnthropicError as e:
-            print(f"Warning: Anthropic API call using {source} failed: {e}")
-    return None
+    anthropic_client = get_anthropic_client()
+    if anthropic_client is None:
+        return None
+    try:
+        return _extract_example_yaml(anthropic_client, problem_text)
+    except AnthropicError as e:
+        print(f"Warning: Anthropic API call failed, skipping example parsing: {e}")
+        return None
 
 
 def _extract_example_yaml(anthropic_client: Anthropic, problem_text: str) -> str | None:
