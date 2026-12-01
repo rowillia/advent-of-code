@@ -37,7 +37,8 @@
   "postStartCommand": "uv run pre-commit install",
   "remoteUser": "vscode",
   "features": {
-    "github-cli": "latest"
+    "github-cli": "latest",
+    "ghcr.io/anthropics/devcontainer-features/claude-code:1.0": {}
   },
   "secrets": {
     "ADVENT_SESSION_COOKIE": {

@@ -1,3 +1,4 @@
+import json
 import os
 import textwrap
 from datetime import datetime
@@ -7,7 +8,7 @@ from zoneinfo import ZoneInfo
 import click
 import requests
 import yaml
-from anthropic import Anthropic
+from anthropic import Anthropic, APIError
 from bs4 import BeautifulSoup, Tag
 from bs4.element import NavigableString
 
@@ -19,63 +20,77 @@ def cli() -> None:
     pass
 
 
+EXAMPLE_MODEL = "claude-haiku-5-5"
+
 PARSE_QUESTION_PROMPT = """
-Extract the example test case from the Advent of Code problem and format it as YAML.
+Extract the example test case from the Advent of Code problem in the
+<advent_of_code_problem> tags above.
 
 <instructions>
 1. Find the example input in the problem (usually in a code block or after "For example:")
 2. Find the expected answer(s) for the example (usually stated as "the answer is X")
-3. Format as YAML with two fields: `input` and `answers`
+3. Return them in two fields: `inputs` and `answers`
 
 Rules:
-- Use YAML literal block scalar format `|-` to preserve exact formatting
-- If part 1 and part 2 use the SAME example input: use a single string for `input`
-- If part 1 and part 2 use DIFFERENT example inputs: use a list with two strings for `input`
-- If only one part exists, provide only one answer
-- Preserve all whitespace, newlines, and formatting exactly as shown
-- Answers should be simple values (numbers or strings)
+- If part 1 and part 2 use the SAME example input: `inputs` has exactly one string
+- If part 1 and part 2 use DIFFERENT example inputs: `inputs` has two strings, part 1 first
+- `answers` has one entry per part that exists so far, part 1 first
+- Preserve all whitespace, newlines, and formatting of the input exactly as shown
+- Answers should be simple values (numbers or strings), written as strings
 </instructions>
-
-<examples>
-<example name="Same input for both parts">
-```yaml
-input: |-
-  Game 1: 3 blue, 4 red; 1 red, 2 green, 6 blue; 2 green
-  Game 2: 1 blue, 2 green; 3 green, 4 blue, 1 red; 1 green, 1 blue
-  Game 3: 8 green, 6 blue, 20 red; 5 blue, 4 red, 13 green; 5 green, 1 red
-  Game 4: 1 green, 3 red, 6 blue; 3 green, 6 red; 3 green, 15 blue, 14 red
-  Game 5: 6 red, 1 blue, 3 green; 2 blue, 1 red, 2 green
-answers:
-- 8
-- 2286
-```
-</example>
-
-<example name="Different inputs for each part">
-```yaml
-input:
-  - |-
-    1abc2
-    pqr3stu8vwx
-    a1b2c3d4e5f
-    treb7uchet
-  - |-
-    two1nine
-    eightwothree
-    abcone2threexyz
-    xtwone3four
-    4nineeightseven2
-    zoneight234
-    7pqrstsixteen
-answers:
-- 142
-- 281
-```
-</example>
-</examples>
-
-Extract the test case from the problem in <advent_of_code_problem> tags above and output only the YAML in a code block.
 """
+
+EXAMPLE_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {
+        "inputs": {"type": "array", "items": {"type": "string"}},
+        "answers": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["inputs", "answers"],
+    "additionalProperties": False,
+}
+
+DEFAULT_EXAMPLE_YAML = textwrap.dedent("""\
+    input: |-
+
+    answers:
+    -
+""")
+
+
+class _LiteralStr(str):
+    """A string that is dumped to YAML as a literal block scalar (`|-`)."""
+
+
+class _ExampleDumper(yaml.SafeDumper):
+    pass
+
+
+def _represent_literal(dumper: yaml.SafeDumper, data: _LiteralStr) -> yaml.ScalarNode:
+    return dumper.represent_scalar("tag:yaml.org,2002:str", data, style="|")
+
+
+_ExampleDumper.add_representer(_LiteralStr, _represent_literal)
+
+
+def _parse_answer(answer: str) -> int | str:
+    answer = answer.strip()
+    try:
+        return int(answer)
+    except ValueError:
+        return answer
+
+
+def example_to_yaml(inputs: list[str], answers: list[str]) -> str:
+    """Render extracted example data in the examples/{year}/{day}.yaml format."""
+    blocks = [_LiteralStr(x.strip("\n")) for x in inputs]
+    data = {
+        "input": blocks[0] if len(blocks) == 1 else blocks,
+        "answers": [_parse_answer(x) for x in answers],
+    }
+    return yaml.dump(
+        data, Dumper=_ExampleDumper, sort_keys=False, allow_unicode=True, width=10**6
+    )
 
 
 def parse_article(soup: Tag, width: int = 80) -> str:
@@ -132,42 +147,58 @@ def infer_return_type(answer: object) -> str:
     return "str"
 
 
-def get_test_yaml_from_problem(problem_text: str) -> str:
-    anthropic_api_key = os.getenv("ANTHROPIC_API_KEY", "")
-    default_answer = textwrap.dedent("""\
-        input: |-
+def get_test_yaml_from_problem(problem_text: str) -> str | None:
+    """Ask Claude to extract the example input and answers from the problem.
 
-        answers:
-        -
-    """)
+    Returns None when no API key is set or the extraction fails for any reason,
+    so that scaffolding never breaks because of this optional step.
+    """
+    anthropic_api_key = os.getenv("ANTHROPIC_API_KEY", "")
     if not anthropic_api_key:
-        return default_answer
-    yaml_lead_in = "input:"
+        return None
     anthropic_client = Anthropic(api_key=anthropic_api_key)
-    response = anthropic_client.messages.create(
-        max_tokens=1024,
-        messages=[
-            {
-                "role": "user",
-                "content": f"<advent_of_code_problem>\n{problem_text}\n<advent_of_code_problem>",
-            },
-            {
-                "role": "user",
-                "content": PARSE_QUESTION_PROMPT,
-            },
-            {"role": "assistant", "content": f"```yaml\n{yaml_lead_in}"},
-        ],
-        model="claude-haiku-4-5",
-    )
-    result_text = response.content[0].text  # type: ignore
-    result_text = result_text.replace("```", "")
     try:
-        claude_yaml = yaml_lead_in + result_text
-        yaml.safe_load(claude_yaml)
-        return claude_yaml
-    except yaml.YAMLError:
+        response = anthropic_client.messages.create(
+            # Thinking tokens count toward max_tokens, so leave plenty of room.
+            max_tokens=8192,
+            messages=[
+                {
+                    "role": "user",
+                    "content": (
+                        f"<advent_of_code_problem>\n{problem_text}\n"
+                        f"</advent_of_code_problem>\n{PARSE_QUESTION_PROMPT}"
+                    ),
+                },
+            ],
+            model=EXAMPLE_MODEL,
+            output_config={
+                "effort": "low",
+                "format": {"type": "json_schema", "schema": EXAMPLE_SCHEMA},
+            },
+        )
+    except APIError as e:
+        print(f"Warning: Anthropic API call failed, skipping example parsing: {e}")
+        return None
+
+    if response.stop_reason != "end_turn":
+        print(
+            "Warning: AI was unable to parse the question for the sample data "
+            f"(stop_reason={response.stop_reason})"
+        )
+        return None
+    try:
+        text = next(block.text for block in response.content if block.type == "text")
+        result = json.loads(text)
+        inputs = [str(x) for x in result["inputs"]]
+        answers = [str(x) for x in result["answers"]]
+        if not inputs or not answers:
+            raise ValueError("empty example")
+        example_yaml = example_to_yaml(inputs, answers)
+        yaml.safe_load(example_yaml)
+        return example_yaml
+    except StopIteration, KeyError, TypeError, ValueError, yaml.YAMLError:
         print("Warning: AI was unable to parse the question for the sample data")
-        return default_answer
+        return None
 
 
 @cli.command()
@@ -235,8 +266,15 @@ def scaffold(day: int | None, year: int | None) -> None:
     input_file = inputs_dir / f"{day:02d}.txt"
     input_file.write_text(day_input)
 
-    # Generate example YAML and infer return types
+    # Generate example YAML and infer return types. If the example couldn't be
+    # extracted, keep whatever is already there (e.g. pasted in by hand).
+    example_file = examples_dir / f"{day:02d}.yaml"
     example_yaml_text = get_test_yaml_from_problem(problem_text)
+    if example_yaml_text is None:
+        if example_file.exists():
+            example_yaml_text = example_file.read_text()
+        else:
+            example_yaml_text = DEFAULT_EXAMPLE_YAML
     example_data = yaml.safe_load(example_yaml_text)
     answers = example_data.get("answers", []) if example_data else []
     part1_type = infer_return_type(answers[0] if len(answers) > 0 else None)
@@ -280,7 +318,7 @@ def scaffold(day: int | None, year: int | None) -> None:
         f.seek(0, 0)
         f.write(f'"""\n{puzzle_title}\n"""\n' + content)
 
-    (examples_dir / f"{day:02d}.yaml").write_text(example_yaml_text)
+    example_file.write_text(example_yaml_text)
 
 
 if __name__ == "__main__":
