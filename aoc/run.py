@@ -201,10 +201,56 @@ def get_test_yaml_from_problem(problem_text: str) -> str | None:
         return None
 
 
+AOC_URL = "https://adventofcode.com"
+# Advent of Code asks automated tools to identify themselves.
+AOC_HEADERS = {"User-Agent": "github.com/rowillia/advent-of-code"}
+CORRECT_ANSWER_MARKER = "That's the right answer"
+
+
+def get_session_cookie() -> str:
+    """The adventofcode.com session cookie, or "" if none is configured."""
+    session_cookie = os.getenv("ADVENT_SESSION_COOKIE", "")
+    session_file = Path.home() / ".adventofcode.session"
+    if not session_cookie and session_file.exists():
+        session_cookie = session_file.read_text()
+    return session_cookie.strip()
+
+
+def submit_answer(
+    year: int, day: int, part: int, answer: object, session_cookie: str
+) -> tuple[bool, str]:
+    """Submit an answer to adventofcode.com.
+
+    Returns whether the answer was accepted, and the grader's response text.
+    """
+    response = requests.post(
+        f"{AOC_URL}/{year}/day/{day}/answer",
+        data={"level": str(part), "answer": str(answer)},
+        cookies={"session": session_cookie},
+        headers=AOC_HEADERS,
+        timeout=30,
+    )
+    if response.status_code != 200:
+        raise click.ClickException(
+            f"adventofcode.com returned HTTP {response.status_code} when "
+            f"submitting:\n{response.text.strip()}"
+        )
+    message = convert_to_plain_text(response.text).strip()
+    if not message:
+        message = BeautifulSoup(response.text, "html.parser").get_text().strip()
+    return CORRECT_ANSWER_MARKER in message, message
+
+
 @cli.command()
 @click.option("--day", default=None, help="Day to run, defaults to latest", type=int)
 @click.option("--year", default=None, help="Year to run, defaults to latest", type=int)
-def solve(day: int | None, year: int | None = None) -> None:
+@click.option(
+    "--submit",
+    is_flag=True,
+    help="Submit the answer to adventofcode.com. After a correct part 1, "
+    "scaffold part 2.",
+)
+def solve(day: int | None, year: int | None = None, submit: bool = False) -> None:
     now = datetime.now(ZoneInfo("America/New_York"))
     year = year or now.year
     days = get_days([year])
@@ -214,14 +260,57 @@ def solve(day: int | None, year: int | None = None) -> None:
         if current_day is None:
             raise click.BadParameter(f"No solution yet for {day}")
     else:
+        if not days:
+            raise click.ClickException(
+                f"No solutions yet for {year}. Run `aoc scaffold` first."
+            )
         current_day = days[-1]
+
+    session_cookie = get_session_cookie()
+    if submit:
+        if not session_cookie:
+            raise click.ClickException(
+                "--submit needs your Advent of Code session cookie. Set "
+                "ADVENT_SESSION_COOKIE or create ~/.adventofcode.session."
+            )
+        if not current_day.solution_input:
+            raise click.ClickException(
+                "--submit needs your puzzle input, but "
+                f"inputs/{year}/{current_day.day_number:02d}.txt is missing or "
+                "empty. Run `aoc scaffold` to download it."
+            )
 
     print(f"🎄 Advent of Code {year}: Day {current_day.day_number} 🎄")
     part1_answer = current_day.module.part1(current_day.solution_input)
     print(f"Part 1:\n{part1_answer}\n\n")
+    part2_answer = None
     if part1_answer is not None:
         part2_answer = current_day.module.part2(current_day.solution_input)
         print(f"Part 2:\n{part2_answer}")
+
+    if not submit:
+        return
+
+    # Submit the furthest part that has an answer.
+    if part2_answer is not None:
+        part, answer = 2, part2_answer
+    elif part1_answer is not None:
+        part, answer = 1, part1_answer
+    else:
+        raise click.ClickException("Nothing to submit: part1 returned None.")
+
+    print(f"\n📮 Submitting part {part}: {answer}")
+    correct, message = submit_answer(
+        year, current_day.day_number, part, answer, session_cookie
+    )
+    print(f"\n{message}\n")
+    if not correct:
+        raise click.ClickException(f"Part {part} was not accepted.")
+
+    print(f"⭐ Part {part} accepted!")
+    if part == 1:
+        print("Scaffolding part 2...")
+        scaffold_day(current_day.day_number, year)
 
 
 @cli.command()
@@ -229,25 +318,30 @@ def solve(day: int | None, year: int | None = None) -> None:
 @click.option("--year", default=None, help="Year to run, defaults to latest", type=int)
 def scaffold(day: int | None, year: int | None) -> None:
     now = datetime.now(ZoneInfo("America/New_York"))
-    day = min(25, day or now.day)
-    year = year or now.year
-    session_cookie = os.getenv("ADVENT_SESSION_COOKIE", "")
-    session_file = Path.home() / ".adventofcode.session"
-    if not session_cookie and session_file.exists():
-        session_cookie = session_file.read_text()
+    scaffold_day(min(25, day or now.day), year or now.year)
+
+
+def scaffold_day(day: int, year: int) -> None:
+    """Create or refresh the solution file, puzzle input and example for a day.
+
+    Safe to re-run: an existing solution file only has its title updated, which
+    is how part 2 is picked up once part 1 is solved.
+    """
+    session_cookie = get_session_cookie()
 
     if session_cookie:
         cookies = {"session": session_cookie}
         day_input = requests.get(
-            f"https://adventofcode.com/{year}/day/{day}/input",
+            f"{AOC_URL}/{year}/day/{day}/input",
             cookies=cookies,
+            headers=AOC_HEADERS,
         ).text
     else:
         day_input = ""
         cookies = None
 
     problem_html = requests.get(
-        f"https://adventofcode.com/{year}/day/{day}", cookies=cookies
+        f"{AOC_URL}/{year}/day/{day}", cookies=cookies, headers=AOC_HEADERS
     ).text
     problem_text = convert_to_plain_text(problem_html)
     soup = BeautifulSoup(problem_html, "html.parser")

@@ -65,3 +65,11 @@ Once you are satisfied with today's answer, generate your answer with:
 ```bash
 aoc solve
 ```
+
+To also submit the answer to adventofcode.com, add `--submit` (this needs `ADVENT_SESSION_COOKIE`):
+
+```bash
+aoc solve --submit
+```
+
+This submits part 2 if `part2` returns an answer, otherwise part 1, and prints the response from Advent of Code. When part 1 is accepted it re-runs the scaffolding to pick up part 2.
