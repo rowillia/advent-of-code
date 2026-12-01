@@ -33,11 +33,17 @@
     "PYTHONUNBUFFERED": "True",
     "UV_LINK_MODE": "copy"
   },
-  "postCreateCommand": "uv sync --frozen && uv pip install -e . && echo '\n# Auto-activate venv and source .env\nif [ -f /workspaces/advent-of-code/.env ]; then set -a; source /workspaces/advent-of-code/.env; set +a; fi\nif [ -f /workspaces/advent-of-code/.venv/bin/activate ]; then source /workspaces/advent-of-code/.venv/bin/activate; fi' >> ~/.zshrc",
+  // Runs when a Codespaces prebuild is created or refreshed (and on normal
+  // creation), so prebuilt codespaces start with dependencies installed.
+  "updateContentCommand": "uv sync --frozen && uv pip install -e .",
+  "postCreateCommand": "echo '\n# Auto-activate venv and source .env\nif [ -f /workspaces/advent-of-code/.env ]; then set -a; source /workspaces/advent-of-code/.env; set +a; fi\nif [ -f /workspaces/advent-of-code/.venv/bin/activate ]; then source /workspaces/advent-of-code/.venv/bin/activate; fi' >> ~/.zshrc",
   "postStartCommand": "uv run pre-commit install",
   "remoteUser": "vscode",
   "features": {
     "github-cli": "latest",
+    // Claude Code needs Node.js and npm; its own fallback install doesn't
+    // provide npm on this Debian base image.
+    "ghcr.io/devcontainers/features/node:1": {},
     "ghcr.io/anthropics/devcontainer-features/claude-code:1.0": {}
   },
   "secrets": {
