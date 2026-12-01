@@ -1,4 +1,4 @@
-ARG VARIANT="3.14"
+ARG VARIANT="3.15"
 ARG UV_VERSION=0.13.10
 
 FROM ghcr.io/astral-sh/uv:$UV_VERSION AS uv
