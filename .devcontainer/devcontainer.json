@@ -5,7 +5,7 @@
     "context": "..",
     "args": {
       "VARIANT": "3.14",
-      "UV_VERSION": "0.9.13"
+      "UV_VERSION": "0.13.10"
     }
   },
   // Add the IDs of extensions you want installed when the container is created.

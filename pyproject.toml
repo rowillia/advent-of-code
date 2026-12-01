@@ -34,6 +34,11 @@ aoc = "aoc.run:cli"
 [tool.setuptools]
 packages = ["aoc"]
 
+[tool.ruff.lint]
+# Ruff 0.15+ enables a much larger default rule set. Keep the classic defaults
+# so older solutions stay lint-clean and fix-on-save doesn't rewrite them.
+select = ["E4", "E7", "E9", "F"]
+
 [tool.pytest.ini_options]
 testpaths = ["aoc/tests"]
 python_files = ["test_*.py"]
