@@ -9,18 +9,30 @@
       "ANT_VERSION": "2.15.0"
     }
   },
-  // Add the IDs of extensions you want installed when the container is created.
+  // Extensions installed when the container is created. Each is pinned to a
+  // version on the organization's approved list (VS Code's `extensions.allowed`
+  // policy), including the companions that the Python, Jupyter and Docker
+  // extensions would otherwise pull in at their latest version. Update the
+  // pins when the approved list changes.
   "customizations": {
     "vscode": {
       "extensions": [
-        "charliermarsh.ruff",
-        "ms-azuretools.vscode-docker",
-        "ms-python.python",
-        "redhat.vscode-yaml",
-        "shardulm94.trailing-spaces",
-        "tamasfe.even-better-toml",
-        "ms-toolsai.jupyter-keymap",
-        "ms-toolsai.jupyter"
+        "charliermarsh.ruff@2026.72.0",
+        "ms-python.python@2026.4.0",
+        "ms-python.debugpy@2026.6.0",
+        "ms-python.vscode-pylance@2026.3.1",
+        "ms-python.vscode-python-envs@1.36.0",
+        "ms-toolsai.jupyter@2025.9.1",
+        "ms-toolsai.jupyter-keymap@1.1.2",
+        "ms-toolsai.jupyter-renderers@1.3.0",
+        "ms-toolsai.vscode-jupyter-cell-tags@0.1.9",
+        "ms-toolsai.vscode-jupyter-slideshow@0.1.6",
+        "redhat.vscode-yaml@1.24.0",
+        "tamasfe.even-better-toml@0.21.2",
+        "ms-azuretools.vscode-docker@2.0.0",
+        "ms-azuretools.vscode-containers@2.4.5",
+        // The Node.js feature (needed by Claude Code) adds ESLint; opt out.
+        "-dbaeumer.vscode-eslint"
       ],
       "settings": {
         "github.copilot.enable": {
