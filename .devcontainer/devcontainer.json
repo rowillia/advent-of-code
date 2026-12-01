@@ -36,8 +36,9 @@
   },
   // Runs when a Codespaces prebuild is created or refreshed (and on normal
   // creation), so prebuilt codespaces start with dependencies and the
-  // pre-commit hook environments already installed.
-  "updateContentCommand": "uv sync --frozen && uv pip install -e . && uv run pre-commit install --install-hooks",
+  // pre-commit hook environments already installed, and with the project's
+  // JupyterLab linked onto PATH for Codespaces' "Open in JupyterLab".
+  "updateContentCommand": "uv sync --frozen && uv pip install -e . && uv run pre-commit install --install-hooks && bash .devcontainer/link-jupyterlab.sh",
   "postCreateCommand": "echo '\n# Auto-activate venv and source .env\nif [ -f /workspaces/advent-of-code/.env ]; then set -a; source /workspaces/advent-of-code/.env; set +a; fi\nif [ -f /workspaces/advent-of-code/.venv/bin/activate ]; then source /workspaces/advent-of-code/.venv/bin/activate; fi' >> ~/.zshrc",
   "postStartCommand": "uv run pre-commit install",
   "remoteUser": "vscode",
