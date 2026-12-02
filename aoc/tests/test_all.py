@@ -2,7 +2,9 @@ import os
 from datetime import datetime
 from typing import Any
 
-from aoc.utils.finder import Day, get_days
+import pytest
+
+from aoc.utils.finder import Day, Example, get_days
 
 
 def pytest_generate_tests(metafunc: Any) -> None:
@@ -14,10 +16,14 @@ def pytest_generate_tests(metafunc: Any) -> None:
     if os.getenv("ADVENT_RUN_ALL_TESTS", "").lower() == "true":
         years = None
     days = get_days(years)
-    metafunc.parametrize("day", [d for d in days], ids=[str(d) for d in days])
+    cases = [(day, example) for day in days for example in day.examples]
+    metafunc.parametrize(
+        ("day", "example"), cases, ids=[f"{day} {example}" for day, example in cases]
+    )
 
 
-def test_day(day: Day) -> None:
-    for part, answer in enumerate(day.example_answers):
-        example_input = day.example_input_for_part(part)
-        assert str(getattr(day.module, f"part{part + 1}")(example_input)) == answer
+def test_example(day: Day, example: Example) -> None:
+    actual = getattr(day.module, f"part{example.part}")(example.input)
+    if actual is None:
+        pytest.skip(f"part{example.part} returned None (not implemented yet)")
+    assert str(actual) == example.answer

@@ -23,12 +23,22 @@ These can be configured as [Codespace Secrets](https://docs.github.com/en/codesp
 
     ```yaml
     input: |-
-    A Y
-    B X
-    C Z
+      A Y
+      B X
+      C Z
     answers:
     - 15
     - 12
+    ```
+
+    Some puzzles give more than one example. Add the others under `extra_examples`, each with the part it applies to:
+
+    ```yaml
+    extra_examples:
+    - part: 1
+      input: |-
+        A X
+      answer: 4
     ```
 
 Scaffolding will generate an empty solution file with 2 methods - `part1` and `part2`.
@@ -48,7 +58,7 @@ def part2(text: str) -> int | None:
     return None
 ```
 
-Unit Tests will be automatically generated based on the examples specified in the above yaml.  Simply run:
+Unit Tests will be automatically generated based on the examples specified in the above yaml, one per example.  A part that still returns `None` is skipped rather than failed.  Simply run:
 
 ```bash
 pytest .
@@ -72,4 +82,6 @@ To also submit the answer to adventofcode.com, add `--submit` (this needs `ADVEN
 aoc solve --submit
 ```
 
-This submits part 2 if `part2` returns an answer, otherwise part 1, and prints the response from Advent of Code. When part 1 is accepted it re-runs the scaffolding to pick up part 2.
+`aoc solve` first checks your solution against the day's examples, and stops before touching the real input (or submitting) if any of them fail.  Pass `--skip-tests` to run anyway.
+
+`--submit` submits part 2 if `part2` returns an answer, otherwise part 1, and prints the response from Advent of Code. When part 1 is accepted it re-runs the scaffolding to pick up part 2.
