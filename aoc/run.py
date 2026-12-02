@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import textwrap
 from datetime import datetime
 from pathlib import Path
@@ -145,6 +146,19 @@ def infer_return_type(answer: object) -> str:
     if isinstance(answer, int):
         return "int"
     return "str"
+
+
+def update_stub_return_type(content: str, part: int, return_type: str) -> str:
+    """Set the return type of a scaffolded `partN` function that is still a stub.
+
+    A function whose body is no longer just `return None` is left untouched, so
+    this never rewrites code that has been worked on.
+    """
+    stub = re.compile(
+        rf"^(def part{part}\(text: str\) -> )(?:int|str)( \| None:\n    return None\n)",
+        re.MULTILINE,
+    )
+    return stub.sub(rf"\g<1>{return_type}\g<2>", content, count=1)
 
 
 def get_anthropic_client() -> Anthropic | None:
@@ -350,8 +364,9 @@ def scaffold(day: int | None, year: int | None) -> None:
 def scaffold_day(day: int, year: int) -> None:
     """Create or refresh the solution file, puzzle input and example for a day.
 
-    Safe to re-run: an existing solution file only has its title updated, which
-    is how part 2 is picked up once part 1 is solved.
+    Safe to re-run, which is how part 2 is picked up once part 1 is solved: an
+    existing solution file has its title updated, and the return type of a
+    still-unwritten `part2` is set from the part 2 example answer.
     """
     session_cookie = get_session_cookie()
 
@@ -426,14 +441,14 @@ def scaffold_day(day: int, year: int) -> None:
                 """)
         )
 
-    with solution_file.open("r+") as f:
-        content = f.read()
-        start_index = content.find('"""')
-        end_index = content.find('"""', start_index + 3) + 3
-        if start_index != -1 and end_index != -1:
-            content = content[:start_index] + content[end_index:]
-        f.seek(0, 0)
-        f.write(f'"""\n{puzzle_title}\n"""\n' + content)
+    content = solution_file.read_text()
+    start_index = content.find('"""')
+    end_index = content.find('"""', start_index + 3) + 3
+    if start_index != -1 and end_index != -1:
+        content = content[:start_index] + content[end_index:]
+    if len(answers) > 1 and answers[1] is not None:
+        content = update_stub_return_type(content, 2, part2_type)
+    solution_file.write_text(f'"""\n{puzzle_title}\n"""\n' + content)
 
     example_file.write_text(example_yaml_text)
 

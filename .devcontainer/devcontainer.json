@@ -31,8 +31,13 @@
         "tamasfe.even-better-toml@0.21.2",
         "ms-azuretools.vscode-docker@2.0.0",
         "ms-azuretools.vscode-containers@2.4.5",
+        // Codespaces installs this by default at its latest version.
+        "github.vscode-pull-request-github@0.162.0",
         // The Node.js feature (needed by Claude Code) adds ESLint; opt out.
-        "-dbaeumer.vscode-eslint"
+        "-dbaeumer.vscode-eslint",
+        // The base Python image adds autopep8, which is not on the approved
+        // list. Ruff is the formatter here.
+        "-ms-python.autopep8"
       ],
       "settings": {
         "github.copilot.enable": {

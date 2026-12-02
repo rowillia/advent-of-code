@@ -190,3 +190,27 @@ def test_api_failure_warns_and_skips(
     monkeypatch.setattr(run, "_extract_example_yaml", failing_extract)
     assert run.get_test_yaml_from_problem("problem") is None
     assert "invalid x-api-key" in capsys.readouterr().out
+
+
+STUB = """def part1(text: str) -> int | None:
+    return sum(int(x) for x in text.split())
+
+
+# %%
+def part2(text: str) -> str | None:
+    return None
+"""
+
+
+def test_update_stub_return_type_changes_unwritten_part() -> None:
+    updated = run.update_stub_return_type(STUB, 2, "int")
+    assert "def part2(text: str) -> int | None:\n    return None\n" in updated
+    assert updated.replace("-> int | None:\n    return None", "") == STUB.replace(
+        "-> str | None:\n    return None", ""
+    )
+
+
+def test_update_stub_return_type_leaves_written_code_alone() -> None:
+    assert run.update_stub_return_type(STUB, 1, "str") == STUB
+    written = STUB.replace("    return None\n", "    return text.upper()\n")
+    assert run.update_stub_return_type(written, 2, "int") == written
