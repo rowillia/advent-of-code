@@ -2,6 +2,7 @@ import json
 import os
 import re
 import textwrap
+import traceback
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -13,7 +14,7 @@ from anthropic import Anthropic, AnthropicError
 from bs4 import BeautifulSoup, Tag
 from bs4.element import NavigableString
 
-from aoc.utils.finder import get_days
+from aoc.utils.finder import Day, get_days
 
 
 @click.group()
@@ -24,19 +25,29 @@ def cli() -> None:
 EXAMPLE_MODEL = "claude-haiku-5-5"
 
 PARSE_QUESTION_PROMPT = """
-Extract the example test case from the Advent of Code problem in the
+Extract every example test case from the Advent of Code problem in the
 <advent_of_code_problem> tags above.
 
 <instructions>
-1. Find the example input in the problem (usually in a code block or after "For example:")
-2. Find the expected answer(s) for the example (usually stated as "the answer is X")
-3. Return them in two fields: `inputs` and `answers`
+An example test case is a complete puzzle input together with the final answer
+that the puzzle states for it, for one part of the puzzle. Problems usually
+have one main worked example (in a code block or after "For example:"), and
+some also list further short ones, such as "`abc` would give a total of 11".
+
+Return them in the `examples` field, one entry per test case, each with:
+- `part`: 1 or 2, the part of the puzzle the answer is for
+- `input`: the example input
+- `answer`: the expected answer for that part
 
 Rules:
-- If part 1 and part 2 use the SAME example input: `inputs` has exactly one string
-- If part 1 and part 2 use DIFFERENT example inputs: `inputs` has two strings, part 1 first
-- `answers` has one entry per part that exists so far, part 1 first
-- Preserve all whitespace, newlines, and formatting of the input exactly as shown
+- List the main worked example for a part before any other examples for it
+- Include every example whose final answer for the part is stated
+- If part 2 reuses a part 1 example input and states a part 2 answer for it,
+  add a separate `part` 2 entry with that same input
+- Only include parts that exist so far
+- Leave out anything that is not a full input with a final answer, such as
+  intermediate steps or partial values
+- Preserve all whitespace, newlines, and formatting of each input exactly as shown
 - Answers should be simple values (numbers or strings), written as strings
 </instructions>
 """
@@ -44,10 +55,21 @@ Rules:
 EXAMPLE_SCHEMA: dict[str, object] = {
     "type": "object",
     "properties": {
-        "inputs": {"type": "array", "items": {"type": "string"}},
-        "answers": {"type": "array", "items": {"type": "string"}},
+        "examples": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "part": {"type": "integer"},
+                    "input": {"type": "string"},
+                    "answer": {"type": "string"},
+                },
+                "required": ["part", "input", "answer"],
+                "additionalProperties": False,
+            },
+        },
     },
-    "required": ["inputs", "answers"],
+    "required": ["examples"],
     "additionalProperties": False,
 }
 
@@ -82,15 +104,59 @@ def _parse_answer(answer: str) -> int | str:
         return answer
 
 
-def example_to_yaml(inputs: list[str], answers: list[str]) -> str:
-    """Render extracted example data in the examples/{year}/{day}.yaml format."""
+def example_to_yaml(
+    inputs: list[str],
+    answers: list[str],
+    extra_examples: list[tuple[int, str, str]] | None = None,
+) -> str:
+    """Render extracted example data in the examples/{year}/{day}.yaml format.
+
+    `inputs` and `answers` are the main example. `extra_examples` are further
+    `(part, input, answer)` cases, written under `extra_examples`.
+    """
     blocks = [_LiteralStr(x.strip("\n")) for x in inputs]
-    data = {
+    data: dict[str, object] = {
         "input": blocks[0] if len(blocks) == 1 else blocks,
         "answers": [_parse_answer(x) for x in answers],
     }
+    if extra_examples:
+        data["extra_examples"] = [
+            {
+                "part": part,
+                "input": _LiteralStr(example_input.strip("\n")),
+                "answer": _parse_answer(answer),
+            }
+            for part, example_input, answer in extra_examples
+        ]
     return yaml.dump(
         data, Dumper=_ExampleDumper, sort_keys=False, allow_unicode=True, width=10**6
+    )
+
+
+def example_cases_to_yaml(cases: list[tuple[int, str, str]]) -> str:
+    """Render `(part, input, answer)` cases as an examples YAML file.
+
+    The first case of each part becomes the main example; the rest become
+    `extra_examples`. Raises ValueError if there is no part 1 example.
+    """
+    seen: set[tuple[int, str, str]] = set()
+    by_part: dict[int, list[tuple[int, str, str]]] = {1: [], 2: []}
+    for part, example_input, answer in cases:
+        case = (part, example_input.strip("\n"), answer.strip())
+        if part in by_part and case not in seen:
+            seen.add(case)
+            by_part[part].append(case)
+    if not by_part[1]:
+        raise ValueError("no part 1 example")
+
+    main = [by_part[1][0]] + by_part[2][:1]
+    inputs = [example_input for _, example_input, _ in main]
+    if len(set(inputs)) == 1:
+        inputs = inputs[:1]
+    return example_to_yaml(
+        inputs,
+        [answer for _, _, answer in main],
+        by_part[1][1:] + by_part[2][1:],
     )
 
 
@@ -229,11 +295,12 @@ def _extract_example_yaml(anthropic_client: Anthropic, problem_text: str) -> str
     try:
         text = next(block.text for block in response.content if block.type == "text")
         result = json.loads(text)
-        inputs = [str(x) for x in result["inputs"]]
-        answers = [str(x) for x in result["answers"]]
-        if not inputs or not answers:
-            raise ValueError("empty example")
-        example_yaml = example_to_yaml(inputs, answers)
+        example_yaml = example_cases_to_yaml(
+            [
+                (int(example["part"]), str(example["input"]), str(example["answer"]))
+                for example in result["examples"]
+            ]
+        )
         yaml.safe_load(example_yaml)
         return example_yaml
     except StopIteration, KeyError, TypeError, ValueError, yaml.YAMLError:
@@ -281,6 +348,38 @@ def submit_answer(
     return CORRECT_ANSWER_MARKER in message, message
 
 
+def check_examples(day: Day) -> bool:
+    """Run a day's solution against its examples and report each result.
+
+    These are the same cases the unit tests check. An example for a part that
+    still returns None is reported as not implemented rather than as a failure.
+    Returns False if any example gives the wrong answer or raises.
+    """
+    if not day.examples:
+        print("🧪 No examples to check\n")
+        return True
+
+    print(f"🧪 Checking {len(day.examples)} example(s)")
+    passed = True
+    for example in day.examples:
+        try:
+            actual = getattr(day.module, f"part{example.part}")(example.input)
+        except Exception:
+            passed = False
+            print(f"  💥 {example}: raised an exception")
+            print(textwrap.indent(traceback.format_exc().rstrip(), "       "))
+            continue
+        if actual is None:
+            print(f"  ⏭️  {example}: part{example.part} returned None (not implemented)")
+        elif str(actual) == example.answer:
+            print(f"  ✅ {example}: {actual}")
+        else:
+            passed = False
+            print(f"  ❌ {example}: expected {example.answer}, got {actual}")
+    print()
+    return passed
+
+
 @cli.command()
 @click.option("--day", default=None, help="Day to run, defaults to latest", type=int)
 @click.option("--year", default=None, help="Year to run, defaults to latest", type=int)
@@ -290,7 +389,17 @@ def submit_answer(
     help="Submit the answer to adventofcode.com. After a correct part 1, "
     "scaffold part 2.",
 )
-def solve(day: int | None, year: int | None = None, submit: bool = False) -> None:
+@click.option(
+    "--skip-tests",
+    is_flag=True,
+    help="Run on the real input even if the puzzle's examples fail.",
+)
+def solve(
+    day: int | None,
+    year: int | None = None,
+    submit: bool = False,
+    skip_tests: bool = False,
+) -> None:
     now = datetime.now(ZoneInfo("America/New_York"))
     year = year or now.year
     days = get_days([year])
@@ -321,6 +430,12 @@ def solve(day: int | None, year: int | None = None, submit: bool = False) -> Non
             )
 
     print(f"🎄 Advent of Code {year}: Day {current_day.day_number} 🎄")
+    if not skip_tests and not check_examples(current_day):
+        raise click.ClickException(
+            "The examples don't pass yet, so the real input was not run. "
+            "Use --skip-tests to run it anyway."
+        )
+
     part1_answer = current_day.module.part1(current_day.solution_input)
     print(f"Part 1:\n{part1_answer}\n\n")
     part2_answer = None

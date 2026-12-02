@@ -2,6 +2,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import click
@@ -10,6 +11,7 @@ import yaml
 from anthropic import AnthropicError
 
 from aoc import run
+from aoc.utils.finder import Day, Example, parse_examples
 from aoc.run import example_to_yaml
 
 
@@ -214,3 +216,87 @@ def test_update_stub_return_type_leaves_written_code_alone() -> None:
     assert run.update_stub_return_type(STUB, 1, "str") == STUB
     written = STUB.replace("    return None\n", "    return text.upper()\n")
     assert run.update_stub_return_type(written, 2, "int") == written
+
+
+def test_example_cases_to_yaml_with_extra_examples() -> None:
+    text = run.example_cases_to_yaml(
+        [
+            (1, "obbvb\n", "16"),
+            (1, "roygbv", "11"),
+            (2, "rybryb", "32"),
+            (1, "vvvvvv", "35"),
+            (1, "roygbv", "11"),  # duplicate, dropped
+            (2, "bbbb", "seven"),
+        ]
+    )
+    data = yaml.safe_load(text)
+    assert data == {
+        "input": ["obbvb", "rybryb"],
+        "answers": [16, 32],
+        "extra_examples": [
+            {"part": 1, "input": "roygbv", "answer": 11},
+            {"part": 1, "input": "vvvvvv", "answer": 35},
+            {"part": 2, "input": "bbbb", "answer": "seven"},
+        ],
+    }
+    assert [str(e) for e in parse_examples(data)] == [
+        "part 1 example 1",
+        "part 1 example 2",
+        "part 1 example 3",
+        "part 2 example 1",
+        "part 2 example 2",
+    ]
+
+
+def test_example_cases_to_yaml_shared_input_and_no_extras() -> None:
+    text = run.example_cases_to_yaml([(1, "a\nb", "3"), (2, "a\nb", "7")])
+    assert text == "input: |-\n  a\n  b\nanswers:\n- 3\n- 7\n"
+
+
+def test_example_cases_to_yaml_needs_part_1() -> None:
+    with pytest.raises(ValueError):
+        run.example_cases_to_yaml([(2, "a", "1")])
+
+
+def test_parse_examples_old_formats_and_blank() -> None:
+    assert parse_examples(None) == []
+    assert parse_examples(yaml.safe_load(run.DEFAULT_EXAMPLE_YAML)) == []
+    assert parse_examples({"input": "x", "answers": [1, "two"]}) == [
+        Example(1, 1, "x", "1"),
+        Example(2, 1, "x", "two"),
+    ]
+    assert parse_examples({"input": ["x", "y"], "answers": [1, None]}) == [
+        Example(1, 1, "x", "1")
+    ]
+
+
+def _day(part1: Any, part2: Any, examples: list[Example]) -> Day:
+    module: Any = SimpleNamespace(part1=part1, part2=part2)
+    return Day(2026, 2, module, "input", "", [], examples)
+
+
+def test_check_examples_reports_each_case(capsys: pytest.CaptureFixture[str]) -> None:
+    examples = [
+        Example(1, 1, "a", "1"),
+        Example(1, 2, "bb", "3"),
+        Example(2, 1, "a", "9"),
+    ]
+    assert not run.check_examples(_day(len, lambda text: None, examples))
+    out = capsys.readouterr().out
+    assert "✅ part 1 example 1: 1" in out
+    assert "❌ part 1 example 2: expected 3, got 2" in out
+    assert "part 2 example 1: part2 returned None" in out
+
+
+def test_check_examples_passes_and_handles_exceptions(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    examples = [Example(1, 1, "a", "1"), Example(2, 1, "a", "9")]
+    assert run.check_examples(_day(len, lambda text: None, examples))
+    assert run.check_examples(_day(len, len, []))
+
+    def boom(text: str) -> int:
+        raise RuntimeError("kaboom")
+
+    assert not run.check_examples(_day(boom, len, examples))
+    assert "kaboom" in capsys.readouterr().out

@@ -6,3 +6,16 @@ input:
 answers:
 - 16
 - 32
+extra_examples:
+- part: 1
+  input: |-
+    roygbv
+  answer: 11
+- part: 1
+  input: |-
+    vbgyor
+  answer: 30
+- part: 1
+  input: |-
+    vvvvvv
+  answer: 35
